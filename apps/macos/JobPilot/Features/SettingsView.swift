@@ -1,8 +1,11 @@
 import SwiftUI
 
+extension VaultSheet.Mode: Identifiable { var id: Self { self } }
+
 /// Connection and configuration status, with the few actions that help. Secret values are never shown.
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
+    @State private var vaultMode: VaultSheet.Mode?
 
     var body: some View {
         Form {
@@ -39,9 +42,19 @@ struct SettingsView: View {
                 Text("Keys are read from .env.local in the data folder. JobPilot never displays them.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Move to another Mac") {
+                HStack {
+                    Button("Export…") { vaultMode = .export }
+                    Button("Import…") { vaultMode = .import }
+                }
+                .disabled(store.engine.state != .running)
+                Text("One encrypted file with your resume, profile, answers, database and API keys. Import it on the other Mac after installing JobPilot.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 480)
+        .frame(width: 520, height: 600)
+        .sheet(item: $vaultMode) { VaultSheet(mode: $0) }
     }
 
     @ViewBuilder private var status: some View {

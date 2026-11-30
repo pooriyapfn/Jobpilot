@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "VaultRequest.schema.json",
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "passphrase": {
+      "type": "string",
+      "minLength": 8
+    },
+    "force": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "path",
+    "passphrase"
+  ],
+  "additionalProperties": false
+}

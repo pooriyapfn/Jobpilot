@@ -149,6 +149,7 @@ struct JobListing: Codable, Hashable, Sendable, Identifiable {
     var addedAt: String
     var updatedAt: String
     var snippet: String
+    var sources: [String]?
     var location: String?
     var userNote: String?
     var appliedAt: String?
@@ -174,6 +175,7 @@ struct JobListingDetail: Codable, Hashable, Sendable, Identifiable {
     var addedAt: String
     var updatedAt: String
     var snippet: String
+    var sources: [String]?
     var location: String?
     var userNote: String?
     var appliedAt: String?
@@ -267,6 +269,18 @@ enum Status: String, Codable, Hashable, Sendable, CaseIterable {
     case filling
     case submitted
     case skipped
+}
+
+struct VaultRequest: Codable, Hashable, Sendable {
+    var path: String
+    var passphrase: String
+    var force: Bool?
+}
+
+struct VaultResult: Codable, Hashable, Sendable {
+    var files: Int
+    var bytes: Int?
+    var backup: String?
 }
 
 enum Contracts {

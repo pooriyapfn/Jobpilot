@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { isAbsolute } from "node:path";
 import {
   AddListingRequest,
   API_VERSION,
@@ -10,6 +11,7 @@ import {
   SetNoteRequest,
   SetStatusRequest,
   StartJobRequest,
+  VaultRequest,
   type Application,
   type ApplicationSummary,
   type EligibleJob,
@@ -33,6 +35,7 @@ import type { JobRunner } from "./jobs.ts";
 import { listKnowledge, readKnowledge, writeKnowledge } from "./knowledge.ts";
 import { page } from "./page.ts";
 import { cleanText } from "../text.ts";
+import { exportVault, importVault } from "../vault.ts";
 
 const ok = (ok = true): OkResponse => ({ ok });
 
@@ -257,6 +260,31 @@ export const buildRoutes = (runner: JobRunner, opts: { devPage: boolean }): Rout
         () => res.end(),
       );
       res.on("close", () => (clearInterval(beat), stop()));
+    },
+  },
+
+  // vault: move everything personal to another Mac
+  {
+    method: "POST",
+    pattern: "/api/vault/export",
+    handler: async ({ body }) => {
+      const req = VaultRequest.parse(await body());
+      if (!isAbsolute(req.path)) throw new HttpError(400, "path must be absolute");
+      return exportVault(config.home, req.path, req.passphrase);
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/api/vault/import",
+    handler: async ({ body }) => {
+      const req = VaultRequest.parse(await body());
+      if (!isAbsolute(req.path)) throw new HttpError(400, "path must be absolute");
+      if (runner.list().some((j) => j.status === "running")) throw new HttpError(409, "a pipeline job is running; wait for it to finish");
+      try {
+        return await importVault(config.home, req.path, req.passphrase, { force: req.force });
+      } catch (e) {
+        throw new HttpError(/passphrase|already has data|not a JobPilot|unsafe/.test((e as Error).message) ? 400 : 500, (e as Error).message);
+      }
     },
   },
 

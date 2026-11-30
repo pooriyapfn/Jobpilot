@@ -414,3 +414,19 @@ describe("dev mode (no token)", () => {
     }
   });
 });
+
+describe("vault", () => {
+  const file = join(tmpdir(), `jobpilot-vault-${process.pid}.jobpilot`);
+  it("exports, and import refuses a wrong passphrase, a short one, a relative path and a missing token", async () => {
+    mkdirSync(join(home, "knowledge"), { recursive: true });
+    writeFileSync(join(home, "knowledge", "profile.md"), "me");
+    const exp = await post("/api/vault/export", { path: file, passphrase: "long enough pass" });
+    assert.equal(exp.status, 200);
+    const r = (await exp.json()) as { files: number; bytes: number };
+    assert.ok(r.files >= 1 && r.bytes > 0);
+    assert.equal((await post("/api/vault/import", { path: file, passphrase: "wrong passphrase!" })).status, 400);
+    assert.equal((await post("/api/vault/import", { path: file, passphrase: "short" })).status, 400);
+    assert.equal((await post("/api/vault/export", { path: "relative.jobpilot", passphrase: "long enough pass" })).status, 400);
+    assert.equal((await call("/api/vault/export", { method: "POST", token: null, body: "{}" })).status, 401);
+  });
+});
