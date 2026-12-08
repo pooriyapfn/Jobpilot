@@ -70,7 +70,7 @@ struct JobFilters: Equatable {
         // "Not applied" means not submitted yet: a job being filled in Chrome (or whose fill failed) must not vanish from it.
         if let application, application == .notApplied ? job.applicationState == .submitted : job.applicationState != application { return false }
         if let fit { if !fit.matches(job.matchFit) { return false } }
-        else if job.matchFit == "SKIP", job.applicationState == .notApplied { return false } // "Not a fit" stays hidden unless you ask for it
+        else if job.matchFit == "SKIP", job.applicationState == .notApplied, !job.resumeReady { return false } // "Not a fit" stays hidden unless you ask for it, or you generated a resume for it
         switch preparation {
         case .none: break
         case .resumeReady: if !job.resumeReady { return false }

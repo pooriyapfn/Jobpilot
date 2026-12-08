@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "QuickResumeStatus.schema.json",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "state": {
+      "$ref": "QuickResumeState.schema.json"
+    },
+    "step": {
+      "type": "string"
+    },
+    "error": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "company": {
+      "type": "string"
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "docxPath": {
+      "type": "string"
+    },
+    "pdfPath": {
+      "type": "string"
+    },
+    "mdPath": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "state",
+    "createdAt"
+  ],
+  "additionalProperties": false
+}

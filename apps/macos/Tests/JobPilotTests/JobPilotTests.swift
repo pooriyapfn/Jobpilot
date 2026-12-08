@@ -241,6 +241,14 @@ struct JobRepositoryTests {
         #expect(JobFilters(eligibility: .eligible, application: .submitted).activeCount == 2)
     }
 
+    @Test func notAFitStaysHiddenUntilYouGenerateAResumeForIt() throws {
+        let hidden = try job("n1", "t", "c", added: "2026-01-01T00:00:00Z", posted: "2026-01-01T00:00:00Z", fit: "SKIP")
+        let generated = try job("n2", "t", "c", added: "2026-01-01T00:00:00Z", posted: "2026-01-01T00:00:00Z", resume: true, fit: "SKIP")
+        func visible(_ f: JobFilters = JobFilters()) -> [String] { ids(JobList.visible([hidden, generated], filters: f, sort: .dateAdded, search: "")) }
+        #expect(visible() == ["n2"])
+        #expect(Set(visible(JobFilters(fit: .skip))) == ["n1", "n2"])
+    }
+
     @Test func answersToReviewUsesTheApplicationsRealAnswers() throws {
         var a = try summary()
         a.id = "a"

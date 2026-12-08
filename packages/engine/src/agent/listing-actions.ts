@@ -15,7 +15,7 @@ export const prepareListing = async (id: string, step: Step): Promise<void> => {
   step("Starting the background browser");
   const browser = await launchHeadless();
   try {
-    const app = await prepareJob(browser, { id, url: listing.url, title: listing.title, company: listing.company, description: listing.description }, step);
+    const app = await prepareJob(browser, { id, url: listing.url, title: listing.title, company: listing.company, description: listing.description }, step, undefined, { gates: false });
     step("Saving");
     saveApp(app);
   } finally {
@@ -27,13 +27,14 @@ export const prepareListing = async (id: string, step: Step): Promise<void> => {
  * A fresh tailored resume for an existing application (or its first one, if it never got a resume).
  * The current resume file stays untouched until the new one is complete; if anything fails, you keep the old one.
  */
-export const regenerateResume = async (id: string, step: Step, force = false): Promise<void> => {
+export const regenerateResume = async (id: string, step: Step, tailor: typeof tailorResume = tailorResume): Promise<void> => {
   const app = getApp(id);
   if (!app) throw new Error("This job has no application yet. Prepare it first.");
   const jd = app.jd || getListing(id)?.description || "";
   step("Writing the tailored resume");
-  const tailored = await tailorResume(id, app.title, app.company, jd, force);
-  if (tailored.skip) throw new Error(`The fit check says this job isn't a match: ${tailored.reasons.filter((r) => r.startsWith("✗")).join("; ") || "no reason given"}. Use Generate anyway to write one regardless.`);
+  // Never gated: you asked for this resume, so write it whatever the fit check thinks.
+  const tailored = await tailor(id, app.title, app.company, jd, true);
+  if (tailored.skip) throw new Error("Internal error: the resume was skipped although it was forced.");
   step("Saving");
   // A job once judged "not a fit" that now passes can be applied to by hand.
   const revived = app.status === "skip-fit";
@@ -65,7 +66,7 @@ export const scanApplyLink = async (id: string, step: Step): Promise<void> => {
   const browser = await launchHeadless();
   try {
     if (!app) {
-      const fresh = await prepareJob(browser, { id, url: listing.url, title: listing.title, company: listing.company, description: listing.description }, step, link);
+      const fresh = await prepareJob(browser, { id, url: listing.url, title: listing.title, company: listing.company, description: listing.description }, step, link, { gates: false });
       if (fresh.status === "closed") throw new Error("That page says the posting is closed.");
       step("Saving");
       return saveApp(fresh);

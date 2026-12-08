@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
-import { EngineInfo, JobEvent, JobInfo, JobListing, JobListingDetail, KnowledgeDocument, KnowledgeFile } from "@jobpilot/contracts";
+import { EngineInfo, JobEvent, JobInfo, JobListing, JobListingDetail, KnowledgeDocument, KnowledgeFile, QuickResumeStatus } from "@jobpilot/contracts";
 import { z } from "zod";
 
 // config reads JOBPILOT_HOME at import time, so set it first and import the server afterwards.
@@ -252,6 +252,47 @@ describe("jobs repository (listings)", () => {
     assert.equal((await post(`/api/listings/${c.id}/regenerate-resume`, {})).status, 409);
     assert.equal((await post("/api/listings/nope/prepare", {})).status, 404);
     assert.equal((await post("/api/listings/nope/assess", {})).status, 404);
+  });
+  it("generating a resume is never gated: forced past the fit check, status and eligibility untouched, skip-fit revived", async () => {
+    const { regenerateResume } = await import("../src/agent/listing-actions.ts");
+    const { getApp } = await import("../src/db.ts");
+    await mkApp("g1", { status: "skip-fit", note: "fit said no" });
+    let forced: boolean | undefined;
+    const tailor = (async (_id: string, _t: string, _c: string, _jd: string, force?: boolean) => {
+      forced = force;
+      return { skip: false, resume: "# R", docxPath: join(home, "data/resumes/g1.docx"), fit: "SKIP", atsScore: 90 };
+    }) as never;
+    await regenerateResume("g1", () => {}, tailor);
+    assert.equal(forced, true);
+    const app = getApp("g1")!;
+    assert.equal(app.status, "manual");
+    assert.equal(app.fit, "SKIP");
+    assert.equal(app.resumePath, join(home, "data/resumes/g1.docx"));
+    // a tailor that still says "skip" is an internal error, not a fit rejection
+    const skipping = (async () => ({ skip: true, reasons: ["✗ no"] })) as never;
+    await assert.rejects(regenerateResume("g1", () => {}, skipping), /Internal error/);
+  });
+  it("resume-pdf: 404 for unknown jobs and applications without a resume", async () => {
+    assert.equal((await post("/api/listings/nope/resume-pdf", {})).status, 404);
+    await mkApp("pdf1");
+    assert.equal((await post("/api/listings/pdf1/resume-pdf", {})).status, 404); // application without a resume
+  });
+  it("quick resumes: validates input, unknown ids 404, lists finished ones", async () => {
+    assert.equal((await post("/api/quick-resumes", {})).status, 400);
+    assert.equal((await post("/api/quick-resumes", { text: "  " })).status, 400);
+    assert.equal((await call("/api/quick-resumes/nope")).status, 404);
+    assert.equal((await post("/api/quick-resumes/nope/pdf", {})).status, 404);
+    assert.equal((await call("/api/quick-resumes/..%2Fx")).status, 404);
+    assert.deepEqual(await (await call("/api/quick-resumes")).json(), []);
+    mkdirSync(join(home, "data/quick-resumes"), { recursive: true });
+    for (const id of ["20261201-100000-acme", "20261202-100000-beta"]) {
+      writeFileSync(join(home, `data/quick-resumes/${id}.json`), JSON.stringify({ id, title: "Dev", company: id.split("-")[2], createdAt: "2026-12-01T10:00:00Z" }));
+    }
+    const recent = z.array(QuickResumeStatus).parse(await (await call("/api/quick-resumes")).json());
+    assert.deepEqual(recent.map((r) => r.id), ["20261202-100000-beta", "20261201-100000-acme"]);
+    assert.equal(recent[0]!.state, "done");
+    assert.equal((await call("/api/quick-resumes/20261201-100000-acme")).status, 200);
+    assert.equal((await post("/api/quick-resumes/20261201-100000-acme/pdf", {})).status, 404); // no markdown
   });
   it("keeps the posting link and the application link; either one marks a duplicate", async () => {
     const { setApplyLink, Conflict } = await import("../src/listings.ts");

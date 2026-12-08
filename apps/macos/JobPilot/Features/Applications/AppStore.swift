@@ -4,12 +4,14 @@ import Observation
 /// Where the sidebar points: the jobs repository, an application filter, or one of the library documents.
 enum SidebarSection: Hashable {
     case jobs
+    case quickResume
     case applications(ApplicationFilter)
     case library(LibraryDoc)
 
     var title: String {
         switch self {
         case .jobs: "Jobs"
+        case .quickResume: "Quick Resume"
         case .applications: "Applications"
         case let .library(doc): doc.title
         }
@@ -31,6 +33,7 @@ final class AppStore {
     enum ListingDetailState { case loading, loaded(JobListingDetail), failed(String) }
 
     let engine = EngineProcess()
+    let quickResume = QuickResumeModel()
     let editors: [LibraryDoc: KnowledgeEditorModel] = Dictionary(uniqueKeysWithValues: LibraryDoc.allCases.map { ($0, KnowledgeEditorModel(doc: $0)) })
 
     private(set) var applications: [ApplicationSummary] = [] {
@@ -320,8 +323,7 @@ final class AppStore {
     /// "Generate resume": a whole application (resume, form, answers) for a job without one, otherwise just a new resume.
     func generateResume(_ id: String) async {
         if applicationsByID[id] == nil { await act { try await $0.prepareListing(id) } }
-        // Clicking Generate on a job flagged "Not a fit" is you saying you want it anyway.
-        else { await act { try await $0.regenerateResume(id, force: self.listing(for: id)?.matchFit == "SKIP") } }
+        else { await act { try await $0.regenerateResume(id) } }
     }
 
     /// Saves the page with the real application form and scans it for questions. An empty link clears it.

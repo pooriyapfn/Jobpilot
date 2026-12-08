@@ -35,31 +35,37 @@ const BLOCKED_NOTE = {
   login: "Needs login — Apply opens it in your Chrome",
 };
 
-/** `scanUrl`: scan this page for the form instead of the posting's own link (the application link you saved). */
+/**
+ * `scanUrl`: scan this page for the form instead of the posting's own link (the application link you saved).
+ * `gates: false` (the app's buttons): no location check, no fit gate. You asked for this job, so you get its resume.
+ */
 export const prepareJob = async (
   browser: Browser,
   job: ReadyJob,
   step: (text: string) => void = () => {},
   scanUrl: string = job.url,
+  opts: { gates?: boolean } = {},
 ): Promise<Application> => {
+  const gates = opts.gates ?? true;
   step("Opening the posting");
   const form = await scanPage(browser, scanUrl);
   const jd = job.description.length > 500 ? job.description : form.text;
   const base = emptyApp(job, jd);
-  if (form.access === "closed") return { ...base, status: "closed", note: form.applyUrl };
+  if (form.access === "closed" && gates) return { ...base, status: "closed", note: form.applyUrl };
 
   // The company's own page lists where it hires; aggregators often just say "Worldwide". Stop before spending on a resume.
-  const restriction = isEligibleByYou(job.id) ? undefined : locationRestriction(form.text);
+  const restriction = !gates || isEligibleByYou(job.id) ? undefined : locationRestriction(form.text);
   if (restriction) {
     markNotEligible(job.id, restriction);
     return { ...base, status: "skipped", note: restriction };
   }
 
   step("Tailoring your resume");
-  const tailored = await tailorResume(job.id, job.title, job.company, jd);
+  const tailored = await tailorResume(job.id, job.title, job.company, jd, !gates);
   if (tailored.skip) return { ...base, status: "skip-fit", note: tailored.reasons.join("\n") };
 
   const common = { ...base, applyUrl: form.applyUrl, fit: tailored.fit, atsScore: tailored.atsScore, resumePath: tailored.docxPath };
+  if (form.access === "closed") return { ...common, status: "closed", note: form.applyUrl }; // only without gates
   if (form.access === "blocked" || form.access === "login") {
     return { ...common, status: "blocked", note: form.error || BLOCKED_NOTE[form.access] };
   }

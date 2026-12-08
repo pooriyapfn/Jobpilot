@@ -24,6 +24,7 @@ export type Route = {
   method: string;
   pattern: string; // "/api/jobs/:id/events"
   auth?: false; // default: token required whenever the server has one
+  maxBody?: number; // request body limit in bytes (default 2 MB)
   handler: (ctx: Ctx) => unknown | Promise<unknown>;
 };
 
@@ -32,12 +33,12 @@ const MAX_BODY = 2 * 1024 * 1024;
 export const json = (res: ServerResponse, body: unknown, code = 200) =>
   res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
 
-const readBody = async (req: IncomingMessage): Promise<unknown> => {
+const readBody = async (req: IncomingMessage, max = MAX_BODY): Promise<unknown> => {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > MAX_BODY) throw new HttpError(413, "request body too large");
+    if (size > max) throw new HttpError(413, "request body too large");
     chunks.push(chunk);
   }
   const text = Buffer.concat(chunks).toString("utf8");
@@ -79,7 +80,7 @@ export const makeDispatcher = (routes: Route[], token?: string) => {
         if (r.method !== req.method) continue;
         if (token && r.auth !== false && !authorized(req, token)) throw new HttpError(401, "missing or wrong token");
         const params = Object.fromEntries(r.names.map((n, i) => [n, decodeURIComponent(m[i + 1]!)]));
-        const result = await r.handler({ req, res, url, params, body: () => readBody(req) });
+        const result = await r.handler({ req, res, url, params, body: () => readBody(req, r.maxBody) });
         if (res.headersSent) return;
         return result === undefined ? res.writeHead(204).end() : json(res, result);
       }

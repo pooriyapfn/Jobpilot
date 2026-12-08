@@ -225,9 +225,48 @@ struct OkResponse: Codable, Hashable, Sendable {
     var ok: Bool
 }
 
+struct QuickResumeImage: Codable, Hashable, Sendable {
+    var mediaType: String
+    var data: String
+}
+
+struct QuickResumeRequest: Codable, Hashable, Sendable {
+    var text: String?
+    var images: [QuickResumeImage]?
+    var title: String?
+    var company: String?
+}
+
+struct QuickResumeStartResponse: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+}
+
+enum QuickResumeState: String, Codable, Hashable, Sendable, CaseIterable {
+    case running
+    case done
+    case failed
+}
+
+struct QuickResumeStatus: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var state: QuickResumeState
+    var step: String?
+    var error: String?
+    var title: String?
+    var company: String?
+    var createdAt: String
+    var docxPath: String?
+    var pdfPath: String?
+    var mdPath: String?
+}
+
 enum RemoveScope: String, Codable, Hashable, Sendable, CaseIterable {
     case listing
     case everything
+}
+
+struct ResumePdfResponse: Codable, Hashable, Sendable {
+    var path: String
 }
 
 struct SaveAnswersRequest: Codable, Hashable, Sendable {

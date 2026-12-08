@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "QuickResumeRequest.schema.json",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string"
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "$ref": "QuickResumeImage.schema.json"
+      }
+    },
+    "title": {
+      "type": "string"
+    },
+    "company": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

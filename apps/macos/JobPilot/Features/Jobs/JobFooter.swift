@@ -170,8 +170,7 @@ struct JobFooter: View {
             default: "Needs a look before you apply."
             }
         case .generateResume:
-            job?.matchFit == "SKIP" ? "The fit check said this isn't a match. This writes one anyway."
-                : (app == nil ? "Also drafts the form answers." : "Writes a tailored resume.")
+            app == nil ? "Also drafts the form answers." : "Writes a tailored resume."
         case .reviewAnswers: "Check the highlighted answers first."
         case .fillInChrome: "You review and submit."
         case .applyByHand: "No form found to fill. Your resume is ready to attach."

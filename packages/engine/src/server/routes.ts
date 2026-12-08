@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import {
   AddListingRequest,
   API_VERSION,
+  QuickResumeRequest,
   SaveAnswersRequest,
   SaveKnowledgeRequest,
   RemoveScope,
@@ -20,10 +21,13 @@ import {
   type JobListing,
   type JobListingDetail,
   type OkResponse,
+  type QuickResumeStatus,
+  type ResumePdfResponse,
 } from "@jobpilot/contracts";
 import { applyJob } from "../agent/apply.ts";
 import { prepareListing, regenerateResume, scanApplyLink } from "../agent/listing-actions.ts";
 import { remember } from "../agent/memory.ts";
+import { getQuickResume, listQuickResumes, quickPaths, startQuickResume, validId } from "../agent/quick-resume.ts";
 import { config } from "../config.ts";
 import { getApp, listApps, saveApp, setStatus } from "../db.ts";
 import {
@@ -36,6 +40,9 @@ import { listKnowledge, readKnowledge, writeKnowledge } from "./knowledge.ts";
 import { page } from "./page.ts";
 import { cleanText } from "../text.ts";
 import { exportVault, importVault } from "../vault.ts";
+import { ensurePdf } from "../tools/tailor/pdfExport.ts";
+
+const QUICK_RESUME_MAX_BODY = 25 * 1024 * 1024; // base64 screenshots
 
 const ok = (ok = true): OkResponse => ({ ok });
 
@@ -233,10 +240,56 @@ export const buildRoutes = (runner: JobRunner, opts: { devPage: boolean }): Rout
   {
     method: "POST",
     pattern: "/api/listings/:id/regenerate-resume",
-    handler: ({ params, url }) => {
+    handler: ({ params }) => {
       if (!getApp(params.id!)) throw new HttpError(409, "This job has no application yet. Prepare it first.");
-      const force = url.searchParams.get("force") === "1"; // write it even if the fit check says skip
-      return startActivity(params.id!, "regenerating", (step) => regenerateResume(params.id!, step, force));
+      // `?force=1` from older clients is ignored: the resume is never gated.
+      return startActivity(params.id!, "regenerating", (step) => regenerateResume(params.id!, step));
+    },
+  },
+
+  {
+    method: "POST",
+    pattern: "/api/listings/:id/resume-pdf",
+    handler: async ({ params }): Promise<ResumePdfResponse> => {
+      const docx = getApp(params.id!)?.resumePath;
+      if (!docx) throw new HttpError(404, "no resume");
+      const path = await ensurePdf(docx.replace(/\.docx$/, ".md"), docx.replace(/\.docx$/, ".pdf")).catch((e) => {
+        throw new HttpError(500, `Couldn't make the PDF: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+      });
+      if (!path) throw new HttpError(404, "no resume");
+      return { path };
+    },
+  },
+
+  // quick resumes: standalone, from a pasted description or screenshots
+  {
+    method: "POST",
+    pattern: "/api/quick-resumes",
+    maxBody: QUICK_RESUME_MAX_BODY,
+    handler: async ({ body }) => {
+      const req = QuickResumeRequest.parse(await body());
+      if (!req.text?.trim() && !req.images?.length) throw new HttpError(400, "Paste the job description or add screenshots.");
+      return { id: startQuickResume(req) };
+    },
+  },
+  { method: "GET", pattern: "/api/quick-resumes", handler: (): Promise<QuickResumeStatus[]> => listQuickResumes() },
+  {
+    method: "GET",
+    pattern: "/api/quick-resumes/:id",
+    handler: async ({ params }): Promise<QuickResumeStatus> =>
+      (await getQuickResume(params.id!)) ?? (() => { throw new HttpError(404, "no such quick resume"); })(),
+  },
+  {
+    method: "POST",
+    pattern: "/api/quick-resumes/:id/pdf",
+    handler: async ({ params }): Promise<ResumePdfResponse> => {
+      if (!validId(params.id!)) throw new HttpError(404, "no such quick resume");
+      const p = quickPaths(params.id!);
+      const path = await ensurePdf(p.md, p.pdf).catch((e) => {
+        throw new HttpError(500, `Couldn't make the PDF: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+      });
+      if (!path) throw new HttpError(404, "no such quick resume");
+      return { path };
     },
   },
 

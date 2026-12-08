@@ -70,9 +70,31 @@ struct EngineClient: Sendable {
         let _: OkResponse = try await send("POST", "/api/listings/\(id)/apply-link", body: SetApplyLinkRequest(url: url))
     }
 
-    /// `force`: write the resume even though the fit check said this job isn't a match.
-    func regenerateResume(_ id: String, force: Bool = false) async throws {
-        let _: OkResponse = try await perform("POST", "/api/listings/\(id)/regenerate-resume", query: force ? [URLQueryItem(name: "force", value: "1")] : [], body: try JSONEncoder().encode(Empty()))
+    /// Always writes the resume: there is no fit check on this path.
+    func regenerateResume(_ id: String) async throws {
+        let _: OkResponse = try await send("POST", "/api/listings/\(id)/regenerate-resume", body: Empty())
+    }
+
+    /// The resume as a PDF (made on demand for older resumes). Returns the file's path.
+    func resumePDF(_ id: String) async throws -> String {
+        let r: ResumePdfResponse = try await perform("POST", "/api/listings/\(id)/resume-pdf", body: JSONEncoder().encode(Empty()), timeout: 120)
+        return r.path
+    }
+
+    // MARK: quick resumes
+
+    /// Starts a resume from pasted text and/or screenshots. Returns the task id to poll with `quickResume`.
+    func startQuickResume(_ request: QuickResumeRequest) async throws -> String {
+        let r: QuickResumeStartResponse = try await perform("POST", "/api/quick-resumes", body: JSONEncoder().encode(request), timeout: 120)
+        return r.id
+    }
+
+    func quickResume(_ id: String) async throws -> QuickResumeStatus { try await send("GET", "/api/quick-resumes/\(id)") }
+    func quickResumes() async throws -> [QuickResumeStatus] { try await send("GET", "/api/quick-resumes") }
+
+    func quickResumePDF(_ id: String) async throws -> String {
+        let r: ResumePdfResponse = try await perform("POST", "/api/quick-resumes/\(id)/pdf", body: JSONEncoder().encode(Empty()), timeout: 120)
+        return r.path
     }
 
     func apply(_ id: String) async throws {

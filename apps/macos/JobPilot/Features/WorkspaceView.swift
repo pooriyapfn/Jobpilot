@@ -18,6 +18,7 @@ struct WorkspaceView: View {
             Group {
                 switch store.section {
                 case .jobs: JobListView()
+                case .quickResume: QuickResumeIntro()
                 case .applications: ApplicationListView()
                 case .library: LibraryListView()
                 }
@@ -47,6 +48,8 @@ struct WorkspaceView: View {
                 }
             case let .library(doc):
                 LibraryEditorView(doc: doc)
+            case .quickResume:
+                QuickResumeView()
             }
         }
         .navigationTitle(store.section.title)
@@ -151,5 +154,16 @@ struct WorkspaceView: View {
             store.reconcileSelection()
         }
         .frame(minWidth: 960, minHeight: 600)
+    }
+}
+
+/// The middle column while Quick Resume is open: the tool itself fills the detail pane.
+private struct QuickResumeIntro: View {
+    var body: some View {
+        ContentUnavailableView(
+            "Quick Resume",
+            systemImage: "wand.and.stars",
+            description: Text("Turn any job description, pasted or screenshotted, into a tailored resume. Nothing is added to your jobs.")
+        )
     }
 }

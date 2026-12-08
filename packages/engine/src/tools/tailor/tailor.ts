@@ -7,17 +7,19 @@ import { analyzeJD } from "./JDAnalysis.ts";
 import { callLLMJson } from "./LLM.ts";
 import { runResumeTailor, SkipError } from "./runner.ts";
 import { markdownToDocx, stripCodeFence } from "./docxExport.ts";
+import { markdownToPdf } from "./pdfExport.ts";
 
 export { callLLMJson, MODELS } from "./LLM.ts";
 
 export type Tailored =
   | { skip: true; reasons: string[] }
-  | { skip: false; resume: string; docxPath: string; fit: string; atsScore: number };
+  | { skip: false; resume: string; docxPath: string; pdfPath?: string; fit: string; atsScore: number };
 
 const read = (name: string) => readFile(join(config.resumeDir, name), "utf8");
 
 // `force`: write the resume even when the fit gate says SKIP (you chose to apply anyway).
-export const tailorResume = async (id: string, title: string, company: string, jd: string, force = false): Promise<Tailored> => {
+// `outDir`: where to write <id>.{md,docx,pdf} (default: the job resumes folder).
+export const tailorResume = async (id: string, title: string, company: string, jd: string, force = false, outDir: string = config.resumesDir): Promise<Tailored> => {
   const [mainResume, baseResume, rules] = await Promise.all([
     read("main_resume.md"),
     read("base_resume.md"),
@@ -32,14 +34,20 @@ export const tailorResume = async (id: string, title: string, company: string, j
       force,
     });
     const resume = stripCodeFence(r.resume);
-    const dir = config.resumesDir;
+    const dir = outDir;
     await mkdir(dir, { recursive: true });
     const docxPath = join(dir, `${id}.docx`);
     // Build the document first: if that fails, the previous resume files are still intact.
     const docx = await markdownToDocx(resume);
     await writeFile(join(dir, `${id}.md`), resume);
     await writeFile(docxPath, docx);
-    return { skip: false, resume, docxPath, fit: r.fit.classification, atsScore: r.ats.score };
+    // The PDF is a bonus (needs Chrome): never fail the resume over it.
+    const pdfPath = join(dir, `${id}.pdf`);
+    const pdf = await markdownToPdf(resume).then((b) => writeFile(pdfPath, b).then(() => pdfPath), (e) => {
+      console.error(`PDF export failed: ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    });
+    return { skip: false, resume, docxPath, pdfPath: pdf, fit: r.fit.classification, atsScore: r.ats.score };
   } catch (e) {
     if (e instanceof SkipError) return { skip: true, reasons: fitLines(e.fit) };
     throw e;
