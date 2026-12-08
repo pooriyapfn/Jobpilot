@@ -49,6 +49,7 @@ export const JobListing = def(
     addedAt: z.string(), // ISO 8601, when it entered the repository
     updatedAt: z.string(), // ISO 8601, last change to the job or its application
     snippet: z.string(), // plain-text preview of the description
+    sources: z.array(z.string()).optional(), // which search sources found it: "brave", "treg-search", "treg-jobs", "yc", ...; absent when unknown
     location: z.string().optional(),
     userNote: z.string().optional(), // your own notes; searches and checks never touch them
 

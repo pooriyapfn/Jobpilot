@@ -10,6 +10,7 @@ struct ResumeTabView: View {
     let job: JobListing?
     let app: ApplicationSummary?
     @State private var confirmRegenerate = false
+    @State private var makingPDF = false
 
     private enum Availability: Equatable {
         case checking, missing, unreadable, noInlinePreview, ready
@@ -123,6 +124,11 @@ struct ResumeTabView: View {
                     .help("Reveal in Finder").accessibilityLabel("Reveal resume in Finder")
                 Button { saveCopy(of: url) } label: { Image(systemName: "square.and.arrow.down") }
                     .help("Save a copy of the .docx…").accessibilityLabel("Save a copy of the resume")
+                Button { Task { await savePDF() } } label: {
+                    if makingPDF { ProgressView().controlSize(.mini) } else { Image(systemName: "doc.richtext") }
+                }
+                .disabled(makingPDF)
+                .help("Save as PDF…").accessibilityLabel("Save the resume as PDF")
             }
             .buttonStyle(.borderless)
             .disabled(!usable)
@@ -156,6 +162,19 @@ struct ResumeTabView: View {
             try FileManager.default.copyItem(at: url, to: destination)
         } catch {
             NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Asks the engine for the PDF (it renders older resumes on demand), then a save panel copies it.
+    private func savePDF() async {
+        guard let client = store.client else { return }
+        makingPDF = true
+        defer { makingPDF = false }
+        do {
+            let path = try await client.resumePDF(id)
+            FileSaver.copy(path, suggestedName: "\(company) – \(title) resume.pdf", type: .pdf)
+        } catch {
+            FileSaver.alert("Couldn't make the PDF", error)
         }
     }
 

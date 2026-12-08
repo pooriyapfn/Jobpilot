@@ -39,6 +39,16 @@ const APAC = [
   "Taiwan", "Thailand", "Vietnam",
 ];
 
+// Countries job posts list by name ("South Africa", "Pakistan"…), for reading a posting's location header.
+const OTHER_COUNTRIES = [
+  "Afghanistan", "Bahamas", "Barbados", "Belize", "Bhutan", "Brunei", "Cabo Verde", "Congo", "Fiji", "Guyana", "Haiti",
+  "Jamaica", "Kazakhstan", "Laos", "Madagascar", "Malawi", "Maldives", "Mauritius", "Mongolia", "Myanmar",
+  "Papua New Guinea", "Somalia", "Sudan", "Trinidad and Tobago", "Uzbekistan", "United States of America", "Bolivia", "Venezuela",
+];
+export const COUNTRIES: string[] = [...new Set([
+  ...EUROPE, ...EUROPE_EDGE, ...MENA, ...AFRICA, ...LATAM, ...NORTH_AMERICA, ...APAC, ...OTHER_COUNTRIES,
+])];
+
 export const REGIONS: Region[] = [
   { name: "EMEA", pattern: /\bEMEA\b/i, countries: [...EUROPE, ...EUROPE_EDGE, ...MENA, ...AFRICA] },
   { name: "MENA", pattern: /\bMENA\b|\bMiddle\s+East\b/i, countries: MENA },

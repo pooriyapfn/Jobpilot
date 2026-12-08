@@ -73,6 +73,7 @@ struct JobListView: View {
 private struct JobListHeader: View {
     @Environment(AppStore.self) private var store
     let shown: Int
+    @State private var confirmDelete = false
 
     var body: some View {
         @Bindable var store = store
@@ -87,6 +88,7 @@ private struct JobListHeader: View {
                 filterMenu
                 sortMenu
                 Spacer(minLength: 0)
+                deleteShownButton
             }
             if let bulk = store.bulk { bulkBar(bulk) }
             if store.jobFilters.isActive { chips }
@@ -103,6 +105,26 @@ private struct JobListHeader: View {
             Text("\(bulk.title): \(bulk.done) of \(bulk.total)").font(.callout).foregroundStyle(.secondary).monospacedDigit()
             Spacer(minLength: 0)
             Button("Stop") { store.cancelBulk() }.buttonStyle(.link).font(.callout)
+        }
+    }
+
+    /// One-click cleanup of whatever the filters/search narrowed the list to. Only offered while narrowed, so it can't be hit on the full list by accident.
+    @ViewBuilder private var deleteShownButton: some View {
+        let ids = store.removable(store.visibleListings)
+        let narrowed = store.jobFilters.isActive || !store.searchText.trimmingCharacters(in: .whitespaces).isEmpty
+        if narrowed, !ids.isEmpty {
+            Button(role: .destructive) { confirmDelete = true } label: {
+                Label("Delete \(ids.count)", systemImage: "trash")
+            }
+            .controlSize(.small)
+            .disabled(store.bulk != nil)
+            .help("Delete the \(ids.count) job\(ids.count == 1 ? "" : "s") shown. Applied or prepared jobs are kept.")
+            .confirmationDialog("Delete \(ids.count) shown job\(ids.count == 1 ? "" : "s")?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) { Task { await store.removeJobs(ids) } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Takes them off your Jobs list. Jobs you applied to or have a prepared application for are kept. Their links are remembered, so a search won't bring them back.")
+            }
         }
     }
 
@@ -124,6 +146,11 @@ private struct JobListHeader: View {
                 ForEach(FitFilter.allCases) { Text($0.title).tag(FitFilter?.some($0)) }
             }
             .pickerStyle(.inline)
+            Picker("Source", selection: $store.jobFilters.source) {
+                Text("Any source").tag(SourceFilter?.none)
+                ForEach(SourceFilter.allCases) { Text($0.title).tag(SourceFilter?.some($0)) }
+            }
+            .pickerStyle(.inline)
             Picker("Preparation", selection: $store.jobFilters.preparation) {
                 Text("Any preparation").tag(PreparationFilter?.none)
                 ForEach(PreparationFilter.allCases) { Text($0.title).tag(PreparationFilter?.some($0)) }
@@ -143,7 +170,7 @@ private struct JobListHeader: View {
                   systemImage: store.jobFilters.isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
         .menuStyle(.button).controlSize(.small).fixedSize()
-        .help("Filter by eligibility, fit, preparation or application state")
+        .help("Filter by eligibility, fit, source, preparation or application state")
     }
 
     private var sortMenu: some View {
@@ -170,6 +197,7 @@ private struct JobListHeader: View {
         return HStack(spacing: 6) {
             if let e = store.jobFilters.eligibility { chip(e.label) { store.jobFilters.eligibility = nil } }
             if let f = store.jobFilters.fit { chip(f.title) { store.jobFilters.fit = nil } }
+            if let src = store.jobFilters.source { chip(src.title) { store.jobFilters.source = nil } }
             if let p = store.jobFilters.preparation { chip(p.title) { store.jobFilters.preparation = nil } }
             if let a = store.jobFilters.application { chip(a.label) { store.jobFilters.application = nil } }
             Spacer(minLength: 0)
@@ -209,7 +237,11 @@ private struct JobRow: View {
                 Text(job.title).font(.system(size: 13, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 4)
             }
-            Text(job.company).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 6) {
+                Text(job.company).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 4)
+                SourceBadge(listing: job)
+            }
             if !job.snippet.isEmpty {
                 Text(job.snippet).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.tail)
             }
@@ -238,9 +270,17 @@ private struct JobRow: View {
         return hovering ? Color.primary.opacity(0.05) : .clear
     }
 
-    /// Resume ready, answers to review, applied: small, only when true.
+    /// Eligibility, resume ready, answers to review, applied: small, only when true.
     private var indicators: some View {
         HStack(spacing: 8) {
+            if job.eligibility != .notEvaluated {
+                Label(job.eligibility.label, systemImage: job.eligibility.symbol).foregroundStyle(job.eligibility.tint)
+                    .help(job.eligibilityReason ?? job.eligibility.meaning)
+            }
+            if let match = job.matchLabel {
+                Label(match, systemImage: "scope").foregroundStyle(job.matchFit == "SKIP" ? .orange : .teal)
+                    .help("How well your profile fits this role. It never changes eligibility.")
+            }
             if job.activity != nil { ProgressView().controlSize(.mini).accessibilityLabel("Working") }
             if job.userNote != nil { Image(systemName: "note.text").help("You wrote a note").accessibilityLabel("Has your note") }
             if job.resumeReady { Label("Resume ready", systemImage: "doc.text").labelStyle(.titleAndIcon) }
@@ -256,6 +296,7 @@ private struct JobRow: View {
 
     private var accessibilityText: String {
         var parts = [store.isUnread(job.id) ? "Unread" : "", job.title, job.company, job.datesHelp.replacingOccurrences(of: "\n", with: ", ")]
+        if job.eligibility != .notEvaluated { parts.append(job.eligibility.label) }
         if job.resumeReady { parts.append("Resume ready") }
         if let n = app.flatMap({ $0.status == .prepared && $0.needsYou > 0 ? $0.needsYou : nil }) { parts.append("\(n) answers to review") }
         if job.applicationState != .notApplied { parts.append(job.applicationState.label) }

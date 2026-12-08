@@ -4,15 +4,16 @@ import { harvestBoards, jobsForCompanies, knownCompanies, type CompanyRef } from
 import { fetchFundedCompanies } from "./funding-news.ts";
 import { fetchGoogleJobs } from "./google-jobs.ts";
 import { fetchHnHiring } from "./hn-hiring.ts";
+import { discoverTregCompanies } from "./treg-jobs.ts";
 import type { SourceJob } from "./boards.ts";
 import { fetchWatchedSites } from "./watched-sites.ts";
 import { fetchYcCompanies } from "./yc.ts";
 
 export type SourceName =
-  | "yc" | "funding" | "watchlist" | "hn" | "google" | "sites" | "remoteok" | "himalayas" | "known";
+  | "yc" | "funding" | "treg-jobs" | "watchlist" | "hn" | "google" | "sites" | "remoteok" | "himalayas" | "known";
 // "known" last: it polls every board found before (and in this run) that the other sources didn't
 export const ALL_SOURCES: SourceName[] = [
-  "watchlist", "funding", "yc", "hn", "google", "sites", "remoteok", "himalayas", "known",
+  "watchlist", "funding", "yc", "treg-jobs", "hn", "google", "sites", "remoteok", "himalayas", "known",
 ];
 
 export interface SourceResult {
@@ -39,7 +40,7 @@ async function companySource(
   }
 }
 
-export async function runSources(enabled: SourceName[] = ALL_SOURCES): Promise<SourceResult[]> {
+export async function runSources(enabled: SourceName[] = ALL_SOURCES, windowDays = 7): Promise<SourceResult[]> {
   const results: SourceResult[] = [];
   // Sequential: keeps ATS request rate polite and log output readable
   for (const s of enabled) {
@@ -51,6 +52,14 @@ export async function runSources(enabled: SourceName[] = ALL_SOURCES): Promise<S
       results.push(await companySource(s, fetchFundedCompanies));
     } else if (s === "yc") {
       results.push(await companySource(s, fetchYcCompanies));
+    } else if (s === "treg-jobs") {
+      try {
+        const { companies, note } = await discoverTregCompanies(windowDays);
+        const r = await companySource(s, async () => companies);
+        results.push({ ...r, note: `${note}; ${r.note}` });
+      } catch (err) {
+        results.push({ source: s, jobs: [], note: "", error: (err as Error).message });
+      }
     } else if (s === "known") {
       results.push(await companySource(s, knownCompanies));
     } else {

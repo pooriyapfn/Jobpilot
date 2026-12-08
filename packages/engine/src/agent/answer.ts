@@ -22,6 +22,12 @@ const RULES = `
 - Never invent experience, employers, numbers or dates. Free-text answers must be grounded in the CVs; follow the style notes.
 - select/radio: value is exactly one of the options, copied character for character. checkbox: "yes" or "no".
 - "How did you hear about us": use SOURCE as the notes describe.
+- Read each label as the exact question and answer THAT question, in the unit and format it asks for: a "monthly" salary is a monthly figure
+  (convert from a yearly one in NOTES: yearly ÷ 12, rounded), "years of experience" is a number, a list question gets a comma-separated list.
+- Short factual fields (name, number, link, language, country): just the fact, no sentence. Free-text boxes: 2-4 sentences in first person, specific, no filler.
+- Tool / skill / platform / industry questions: list the candidate's real stack and industries from NOTES and the CVs, not the tools the job description asks for
+  unless the CVs show them. Never claim a tool the candidate hasn't used; if the question asks for a kind of tool they haven't used, say what they used instead.
+- Checkbox labels read "question — option": yes only if that option fits the candidate per NOTES (timezones they can work, company types they prefer…).
 - confident: true only when the answer is backed by NOTES / LEARNED / CV; false whenever you are guessing.
 - File fields: value "".`;
 
@@ -91,6 +97,9 @@ give the best reasonable answer for each (choice fields: pick the closest option
   return answers;
 };
 
-// Fields still blank (new since prepare, or skipped by an older run) — answered just before filling.
-export const needsAnswer = (fields: FormField[], answers: Answers) =>
-  fields.filter((f) => f.type !== "file" && !answers[f.id]?.value);
+// Fields still blank, or whose label changed since they were answered (an older scan that couldn't read the
+// question) — answered just before filling.
+export const needsAnswer = (fields: FormField[], answers: Answers, scanned: FormField[] = []) => {
+  const was = new Map(scanned.map((f) => [f.id, f.label]));
+  return fields.filter((f) => f.type !== "file" && (!answers[f.id]?.value || (was.has(f.id) && was.get(f.id) !== f.label)));
+};

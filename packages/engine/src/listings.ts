@@ -2,11 +2,13 @@
 // Search results land here from eligible-jobs.json / uncertain.json; links you add by hand land here too.
 // Eligibility, your note and "applied" are separate columns: changing one never rewrites another.
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join, resolve, sep } from "node:path";
 import type { Eligibility, EligibilitySource, JobActivity, JobListing, JobListingDetail, RemoveScope } from "@jobpilot/contracts";
 import { config } from "./config.ts";
 import { db, deleteApp, getApp, listApps, setStatus } from "./db.ts";
 import { cleanText, previewText } from "./text.ts";
+import { scoreJobFit } from "./tools/tailor/tailor.ts";
 import { checkEligibility } from "./tools/job-search/eligibility.ts";
 import { jobId } from "./tools/job-search/jobs.ts";
 import type { EligibilityResult, VerifiedJob } from "./tools/job-search/types.ts";
@@ -30,6 +32,9 @@ type Row = {
   apply_url: string | null;
   user_note: string | null;
   deleted_at: string | null;
+  match_fit: string | null;
+  match_notes: string | null;
+  sources: string | null;
 };
 
 type Verdict = { eligibility: Eligibility; reason: string; source: EligibilitySource; at: string };
@@ -52,6 +57,39 @@ const byEitherLink = db.prepare(
   "SELECT * FROM listings WHERE deleted_at IS NULL AND (rtrim(url, '/') = ?1 OR rtrim(apply_url, '/') = ?1) LIMIT 1",
 );
 const listingForLink = (url: string): Row | undefined => byEitherLink.get(trimSlash(url)) as Row | undefined;
+
+// ── where a job was found ────────────────────────────────────────────────────
+
+/** Search query tags written by the pipeline → source tags: "treg:<q>" → treg-search, "source:x" → x, a bare query → brave. */
+export const sourceTags = (foundByQueries: string[] | undefined): string[] => {
+  const tags = new Set<string>();
+  for (const q of foundByQueries ?? []) {
+    tags.add(q.startsWith("treg:") ? "treg-search" : q.startsWith("source:") ? q.slice("source:".length) : "brave");
+  }
+  return [...tags].sort();
+};
+
+const setSources = db.prepare("UPDATE listings SET sources = ?1 WHERE (id = ?2 OR url = ?3) AND (sources IS NULL OR sources != ?1)");
+let backfilled = false;
+
+/** Jobs found before the badge existed: read their tags from the search database, once per launch. */
+const backfillSources = (): void => {
+  if (backfilled) return;
+  backfilled = true;
+  const path = join(config.jobSearchDir, "jobs.db");
+  if (!existsSync(path)) return;
+  try {
+    const old = new DatabaseSync(path, { readOnly: true });
+    const found = old.prepare("SELECT id, canonical_url, raw_json FROM jobs").all() as { id: string; canonical_url: string; raw_json: string }[];
+    old.close();
+    for (const f of found) {
+      const tags = sourceTags((JSON.parse(f.raw_json) as { foundByQueries?: string[] }).foundByQueries);
+      if (tags.length) setSources.run(JSON.stringify(tags), f.id, f.canonical_url);
+    }
+  } catch {
+    // no search database yet, or an unreadable row: badges stay blank
+  }
+};
 
 // ── pipeline files → repository ──────────────────────────────────────────────
 
@@ -99,6 +137,8 @@ const readFeed = (file: string): FeedJob[] => {
 
 /** Pulls new jobs from the latest pipeline run, and makes sure every application has a listing. Cheap when nothing changed. */
 export const syncListings = (): void => {
+  backfillSources();
+  let newSearch = false;
   for (const { file, eligibility } of FEEDS) {
     let mtime = 0;
     try {
@@ -107,6 +147,8 @@ export const syncListings = (): void => {
       continue;
     }
     if (seenMtime.get(file) === mtime) continue;
+    // A feed that changed since we last looked means a search just ran (the first look at launch doesn't count).
+    if (seenMtime.has(file)) newSearch = true;
     seenMtime.set(file, mtime);
     for (const j of readFeed(file)) {
       const known = listingForLink(j.url);
@@ -119,6 +161,8 @@ export const syncListings = (): void => {
         iso(j.discoveredAt) ?? stamp, stamp, v.eligibility, v.reason, v.source, v.at, null,
         j.displayedLocation || j.jobLocation?.join(", ") || null,
       );
+      const tags = sourceTags(j.foundByQueries);
+      if (tags.length) setSources.run(JSON.stringify(tags), id, j.url);
       // A job the search first flagged "review" and later cleared is eligible, unless you already decided.
       if (eligibility === "eligible") {
         db.prepare(`UPDATE listings SET eligibility = 'eligible', eligibility_reason = ?, eligibility_source = 'search', evaluated_at = ?, updated_at = ?
@@ -126,11 +170,41 @@ export const syncListings = (): void => {
       }
     }
   }
+  if (newSearch) removeNotEligible({ keepYours: true });
   for (const app of listApps()) {
     insert.run(
       app.id, app.url, app.title, app.company, cleanText(app.jd), null, app.updatedAt || now(), app.updatedAt || now(),
       "not-evaluated", null, null, null, app.status === "submitted" ? app.updatedAt || now() : null, null,
     );
+  }
+};
+
+// ── fit scoring ──────────────────────────────────────────────────────────────
+
+const scoring = new Set<string>();
+const scoreFailed = new Set<string>(); // don't retry a failing job on every sync
+
+/** Scores how well your profile fits every eligible job that has no score yet, a few at a time, in the background. */
+const scoreUnscored = (): void => {
+  if (!llmAvailable()) return;
+  const todo = (db.prepare(
+    "SELECT * FROM listings WHERE deleted_at IS NULL AND match_fit IS NULL AND eligibility = 'eligible' AND applied_at IS NULL AND description != '' ORDER BY added_at DESC LIMIT 40",
+  ).all() as Row[]).filter((r) => !scoring.has(r.id) && !scoreFailed.has(r.id) && !getApp(r.id)?.fit && getApp(r.id)?.status !== "skip-fit");
+  const queue = [...todo];
+  for (let i = 0; i < Math.min(3, queue.length); i++) {
+    void (async () => {
+      for (let r = queue.shift(); r; r = queue.shift()) {
+        scoring.add(r.id);
+        try {
+          const { fit, lines } = await scoreJobFit(r.title, r.company, cleanText(r.description));
+          db.prepare("UPDATE listings SET match_fit = ?, match_notes = ? WHERE id = ?").run(fit, lines.join("\n"), r.id);
+        } catch {
+          scoreFailed.add(r.id);
+        } finally {
+          scoring.delete(r.id);
+        }
+      }
+    })();
   }
 };
 
@@ -177,12 +251,13 @@ const toListing = (row: Row): JobListing => {
     addedAt: row.added_at,
     updatedAt: app && app.updatedAt > row.updated_at ? app.updatedAt : row.updated_at,
     snippet: previewText(row.description),
+    sources: row.sources ? (JSON.parse(row.sources) as string[]) : undefined,
     location: row.location ?? undefined,
     userNote: row.user_note ?? undefined,
     appliedAt: row.applied_at ?? (app?.status === "submitted" ? app.updatedAt : undefined),
     applicationStatus: app?.status,
     resumeReady: fileExists(app?.resumePath),
-    matchFit: app?.status === "skip-fit" ? "SKIP" : app?.fit,
+    matchFit: app?.status === "skip-fit" ? "SKIP" : app?.fit ?? row.match_fit ?? undefined,
     activity: work?.kind,
     activityStep: work?.step,
     activityError: failures.get(row.id),
@@ -197,6 +272,7 @@ const row = (id: string): Row | undefined =>
 
 export const listListings = (): JobListing[] => {
   syncListings();
+  scoreUnscored();
   return rows().map(toListing);
 };
 
@@ -208,7 +284,7 @@ export const getListing = (id: string): JobListingDetail | undefined => {
   return {
     ...toListing(r),
     description: cleanText(r.description) || cleanText(app?.jd),
-    matchNotes: app?.status === "skip-fit" ? app.note : undefined,
+    matchNotes: app?.status === "skip-fit" ? app.note : r.match_fit ? r.match_notes ?? undefined : undefined,
   };
 };
 
@@ -301,6 +377,23 @@ export const addListing = async (rawUrl: string): Promise<{ listing: JobListing;
   return { listing: toListing(row(id)!), existed: false };
 };
 
+/**
+ * Aggregator pages (himalayas, remoteok) aren't fetched by the verifier, so there is nothing to read from the page.
+ * Judge the text saved when the job was found instead: closed or not remote is for you to see, the location goes to the AI check.
+ */
+const judgeSaved = async (r: Row, v: VerifiedJob): Promise<Verdict> => {
+  const at = now();
+  const verdict = (eligibility: Eligibility, reason: string): Verdict => ({ eligibility, reason, source: "check", at });
+  const description = cleanText(r.description);
+  if (!description) return verdict("review", "No job text was saved for this posting. Open it to check.");
+  if (!llmAvailable()) return verdict("review", "An AI check needs OPENROUTER_API_KEY.");
+  const saved: VerifiedJob = { ...v, title: r.title, company: r.company, description, displayedLocation: r.location ?? undefined, workMode: "remote" };
+  const e = await checkEligibility(saved).catch((): EligibilityResult => ({ status: "uncertain", evidence: "The AI check failed", confidence: 0 }));
+  if (e.status === "eligible" && e.confidence >= 0.85) return verdict("eligible", e.evidence);
+  if (e.status === "restricted" && e.confidence >= 0.85) return verdict("not-eligible", e.evidence);
+  return verdict("review", e.evidence);
+};
+
 /** Looks at the posting again and updates eligibility (and the description or date, if the page now has them). */
 export const assessListing = async (id: string, step: Step): Promise<void> => {
   const r = row(id);
@@ -308,9 +401,10 @@ export const assessListing = async (id: string, step: Step): Promise<void> => {
   step("Reading the posting");
   const v = await probe(new URL(r.url));
   step("Checking eligibility");
-  const verdict = await judge(v);
+  const aggregator = v.pageType === "aggregator-job";
+  const verdict = aggregator ? await judgeSaved(r, v) : await judge(v);
   if (!verdict) throw new Error(COULD_NOT_READ);
-  const text = v.fetchStatus === "ok" ? describe(v) : "";
+  const text = v.fetchStatus === "ok" && !aggregator ? describe(v) : "";
   db.prepare(`UPDATE listings SET eligibility = ?, eligibility_reason = ?, eligibility_source = ?, evaluated_at = ?, updated_at = ?,
     description = CASE WHEN ? != '' THEN ? ELSE description END, date_posted = COALESCE(?, date_posted) WHERE id = ?`)
     .run(verdict.eligibility, verdict.reason, verdict.source, verdict.at, now(), text, text, iso(v.datePosted) ?? null, id);
@@ -373,6 +467,20 @@ export const setEligibility = (id: string, eligibility: Eligibility): boolean =>
   return true;
 };
 
+/** You said "eligible" yourself: automated page checks must not overrule that. */
+export const isEligibleByYou = (id: string): boolean => {
+  const r = row(id);
+  return r?.eligibility === "eligible" && r.eligibility_source === "you";
+};
+
+/** The posting's own page rules you out (e.g. its location list leaves out your country): saved as a check, not as your decision. */
+export const markNotEligible = (id: string, reason: string): void => {
+  if (!row(id)) return;
+  db.prepare("UPDATE listings SET eligibility = 'not-eligible', eligibility_reason = ?, eligibility_source = 'check', evaluated_at = ?, updated_at = ? WHERE id = ?")
+    .run(reason, now(), now(), id);
+  syncApplicationToEligibility(id, "not-eligible");
+};
+
 /** You applied outside JobPilot (or confirm you did). Records when; the application, if any, becomes Submitted. */
 export const markApplied = (id: string): boolean => {
   syncListings();
@@ -391,6 +499,19 @@ export const setNote = (id: string, note: string): boolean => {
 };
 
 const inside = (dir: string, file: string) => resolve(file).startsWith(resolve(dir) + sep);
+
+/**
+ * Takes every not-eligible job off the list, after each search and for the "Delete not eligible" button. After a search,
+ * jobs you marked yourself stay; the button removes those too. Jobs you applied to, jobs with a prepared application (a "not a fit" record doesn't count), and jobs being worked on stay. Links are remembered, so later searches don't bring them back.
+ */
+export const removeNotEligible = ({ keepYours = false } = {}): number => {
+  const ids = (db.prepare("SELECT id FROM listings WHERE deleted_at IS NULL AND eligibility = 'not-eligible' AND applied_at IS NULL AND (? = 0 OR COALESCE(eligibility_source, '') != 'you')").all(keepYours ? 1 : 0) as { id: string }[])
+    .map((r) => r.id)
+    .filter((id) => (!getApp(id) || getApp(id)?.status === "skip-fit") && !isBusy(id));
+  const stamp = now();
+  for (const id of ids) db.prepare("UPDATE listings SET deleted_at = ?, updated_at = ? WHERE id = ?").run(stamp, stamp, id);
+  return ids.length;
+};
 
 /**
  * Takes the job off your list. The link stays remembered so a later search won't bring it back.

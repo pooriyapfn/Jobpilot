@@ -261,7 +261,12 @@ const RESTRICTION_PHRASES = [
   /\bGreece\s+only\b/i,
 ];
 
-const AMBIGUOUS_PATTERNS = [/\bEurope\b/i, /\bEuropean Union\b/i, /\bEU\b/];
+/** True when `text` carries a work-authorization / residency / "<country> only" restriction. */
+export function hasRestrictionPhrase(text: string): boolean {
+  return AUTHORIZATION_PHRASES.some((p) => p.test(text)) || RESTRICTION_PHRASES.some((p) => p.test(text));
+}
+
+const AMBIGUOUS_PATTERNS =[/\bEurope\b/i, /\bEuropean Union\b/i, /\bEU\b/];
 
 /** First candidate region named in `text`. Regions not in REGIONS (custom CANDIDATE_REGIONS) match by name. */
 export function openRegionIn(text: string): string | undefined {

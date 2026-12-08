@@ -31,20 +31,46 @@ enum FitFilter: String, CaseIterable, Identifiable, Hashable {
     func matches(_ fit: String?) -> Bool { self == .unscored ? fit == nil : fit == rawValue }
 }
 
+/// Which search source found the job. "treg" is either of treg's two sources; "other" is everything else.
+enum SourceFilter: String, CaseIterable, Identifiable, Hashable {
+    case treg, other, unknown
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .treg: "Found by treg"
+        case .other: "Not found by treg"
+        case .unknown: "Source unknown"
+        }
+    }
+
+    func matches(_ job: JobListing) -> Bool {
+        switch self {
+        case .treg: job.foundByTreg
+        case .other: job.sources != nil && !job.foundByTreg
+        case .unknown: job.sources == nil
+        }
+    }
+}
+
 /// The filter dimensions, each optional and clearable on its own.
 struct JobFilters: Equatable {
     var eligibility: Eligibility?
     var preparation: PreparationFilter?
     var application: ApplicationState?
     var fit: FitFilter?
+    var source: SourceFilter?
 
     var isActive: Bool { activeCount > 0 }
-    var activeCount: Int { [eligibility != nil, preparation != nil, application != nil, fit != nil].filter { $0 }.count }
+    var activeCount: Int { [eligibility != nil, preparation != nil, application != nil, fit != nil, source != nil].filter { $0 }.count }
 
     func matches(_ job: JobListing, app: ApplicationSummary?) -> Bool {
         if let eligibility, job.eligibility != eligibility { return false }
-        if let application, job.applicationState != application { return false }
-        if let fit, !fit.matches(job.matchFit) { return false }
+        if let source, !source.matches(job) { return false }
+        // "Not applied" means not submitted yet: a job being filled in Chrome (or whose fill failed) must not vanish from it.
+        if let application, application == .notApplied ? job.applicationState == .submitted : job.applicationState != application { return false }
+        if let fit { if !fit.matches(job.matchFit) { return false } }
+        else if job.matchFit == "SKIP", job.applicationState == .notApplied, !job.resumeReady { return false } // "Not a fit" stays hidden unless you ask for it, or you generated a resume for it
         switch preparation {
         case .none: break
         case .resumeReady: if !job.resumeReady { return false }

@@ -17,6 +17,8 @@ export const agents = {
     review: env.TAILOR_REVIEW_MODEL ?? "openai/gpt-5.6-luna",
     // Fit gate (STRONG_FIT / POSSIBLE_FIT / SKIP) — JEV on the Decisions API, not a chat model.
     fit: env.TAILOR_FIT_MODEL ?? "typesafe/jev-1.14",
+    // Reads job-description screenshots (Quick Resume) — must accept images.
+    vision: env.TAILOR_VISION_MODEL ?? "google/gemini-2.5-flash",
   },
 
   // Job search (src/tools/job-search/eligibility.ts) — yes/no on whether

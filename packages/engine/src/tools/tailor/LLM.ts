@@ -113,6 +113,40 @@ export const callLLM: LLM = async (prompt, model = DEFAULT_MODEL) => {
   }
 };
 
+/** Vision call: the images (base64) plus an instruction; returns the model's text. */
+export const callLLMVision = async (
+  prompt: string,
+  images: { mediaType: string; data: string }[],
+  model: string = MODELS.vision,
+): Promise<string> => {
+  const start = Date.now();
+  log(`request vision model=${model} images=${images.length}`);
+  try {
+    const result = await openRouter.chat.send({
+      chatRequest: {
+        model,
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: prompt },
+              ...images.map((i) => ({ type: "image_url" as const, imageUrl: { url: `data:${i.mediaType};base64,${i.data}` } })),
+            ],
+          },
+        ],
+        stream: false,
+      },
+    });
+    logUsage(result);
+    const content = readContent(result);
+    log(`response vision model=${model} ms=${Date.now() - start} chars=${content.length}`);
+    return content;
+  } catch (error) {
+    logError(`vision request failed model=${model} ms=${Date.now() - start}`, error);
+    throw error;
+  }
+};
+
 export const callLLMJson: LLMJson = async (prompt, schema, opts = {}) => {
   const model = opts.model ?? DEFAULT_MODEL;
   const name = opts.name ?? "response";

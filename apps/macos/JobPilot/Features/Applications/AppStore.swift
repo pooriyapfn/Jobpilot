@@ -4,12 +4,14 @@ import Observation
 /// Where the sidebar points: the jobs repository, an application filter, or one of the library documents.
 enum SidebarSection: Hashable {
     case jobs
+    case quickResume
     case applications(ApplicationFilter)
     case library(LibraryDoc)
 
     var title: String {
         switch self {
         case .jobs: "Jobs"
+        case .quickResume: "Quick Resume"
         case .applications: "Applications"
         case let .library(doc): doc.title
         }
@@ -31,6 +33,7 @@ final class AppStore {
     enum ListingDetailState { case loading, loaded(JobListingDetail), failed(String) }
 
     let engine = EngineProcess()
+    let quickResume = QuickResumeModel()
     let editors: [LibraryDoc: KnowledgeEditorModel] = Dictionary(uniqueKeysWithValues: LibraryDoc.allCases.map { ($0, KnowledgeEditorModel(doc: $0)) })
 
     private(set) var applications: [ApplicationSummary] = [] {
@@ -248,6 +251,39 @@ final class AppStore {
     /// Reads the posting again and updates eligibility. Also what "Analyze job" does for a job nobody has checked.
     func assessJob(_ id: String) async { await act { try await $0.assessListing(id) } }
 
+    /// Not-eligible jobs "Delete not eligible" may remove: nothing applied to, no prepared application (a "not a fit" record doesn't count), nothing running.
+    func removableNotEligible() -> [String] { removable(listings.filter { $0.eligibility == .notEligible }) }
+
+    /// Jobs flagged "Not a fit" that a bulk delete may remove (same safety rules as `removable`).
+    func removableNotAFit() -> [String] { removable(listings.filter { $0.matchFit == "SKIP" }) }
+
+    /// The jobs among `jobs` a bulk delete may remove: nothing applied to, no prepared application (a "not a fit" record doesn't count), nothing running.
+    func removable(_ jobs: [JobListing]) -> [String] {
+        jobs.filter { $0.applicationState == .notApplied && (applicationsByID[$0.id] == nil || applicationsByID[$0.id]?.status == .skipFit) && !$0.isBusy }.map(\.id)
+    }
+
+    /// Marks many jobs as opened (clears their unread dots).
+    func markRead(_ ids: [String]) {
+        let before = readJobIDs.count
+        readJobIDs.formUnion(ids)
+        guard readJobIDs.count != before else { return }
+        UserDefaults.standard.set(Array(readJobIDs), forKey: "readJobIDs")
+        flash("Marked \(readJobIDs.count - before) as read")
+    }
+
+    func unreadCount(in jobs: [JobListing]) -> Int { jobs.filter { isUnread($0.id) }.count }
+
+    /// Removes many jobs from the list (the links are remembered, so a search won't bring them back).
+    func removeJobs(_ ids: [String]) async {
+        var removed = 0
+        for id in ids where await act({ try await $0.removeListing(id, scope: .listing) }) {
+            removed += 1
+            drafts[id] = nil; noteDrafts[id] = nil; details[id] = nil; listingDetails[id] = nil
+            if selection == id { selection = nil }
+        }
+        flash("Removed \(removed) job\(removed == 1 ? "" : "s") from Jobs")
+    }
+
     /// Jobs a bulk reassess may touch: not applied to, and not decided by you.
     func bulkAssessable(_ jobs: [JobListing]) -> [String] {
         jobs.filter { $0.eligibilitySource != .you && $0.applicationState != .submitted }.map(\.id)
@@ -287,8 +323,7 @@ final class AppStore {
     /// "Generate resume": a whole application (resume, form, answers) for a job without one, otherwise just a new resume.
     func generateResume(_ id: String) async {
         if applicationsByID[id] == nil { await act { try await $0.prepareListing(id) } }
-        // Clicking Generate on a job flagged "Not a fit" is you saying you want it anyway.
-        else { await act { try await $0.regenerateResume(id, force: self.listing(for: id)?.matchFit == "SKIP") } }
+        else { await act { try await $0.regenerateResume(id) } }
     }
 
     /// Saves the page with the real application form and scans it for questions. An empty link clears it.

@@ -23,7 +23,7 @@ enum EngineLocatorError: LocalizedError {
 }
 
 /// Dev layout: node from your shell + the engine sources in the repo checkout.
-/// (Phase 7 adds a bundled node + engine inside the .app and prefers it.)
+/// A packaged .app prefers the node + engine bundled inside it.
 enum EngineLocator {
     static let defaultHome = FileManager.default.homeDirectoryForCurrentUser
         .appending(path: "Library/Application Support/JobPilot")
@@ -31,8 +31,10 @@ enum EngineLocator {
     static func resolve(environment env: [String: String] = ProcessInfo.processInfo.environment,
                         token: String) throws -> EngineLaunch {
         let home = env["JOBPILOT_HOME"].map { URL(fileURLWithPath: $0) } ?? defaultHome
-        let repo = try findRepo(env: env)
-        let node = try findNode(env: env)
+        // A packaged JobPilot.app carries its own node and engine; use them unless the developer overrides.
+        let bundled = bundledRuntime(env: env)
+        let repo = try bundled?.engine ?? findRepo(env: env)
+        let node = try bundled?.node ?? findNode(env: env)
 
         var childEnv = env
         childEnv["JOBPILOT_HOME"] = home.path
@@ -48,6 +50,17 @@ enum EngineLocator {
             workingDirectory: repo,
             environment: childEnv
         )
+    }
+
+    /// `Contents/Resources/{node,engine}` inside a built .app (see scripts/build-standalone.sh).
+    /// JOBPILOT_REPO / JOBPILOT_NODE still win, so development against a checkout keeps working.
+    private static func bundledRuntime(env: [String: String], bundle: Bundle = .main) -> (node: URL, engine: URL)? {
+        guard env["JOBPILOT_REPO"] == nil, env["JOBPILOT_NODE"] == nil, let resources = bundle.resourceURL else { return nil }
+        let node = resources.appending(path: "node")
+        let engine = resources.appending(path: "engine")
+        let fm = FileManager.default
+        guard fm.isExecutableFile(atPath: node.path), fm.fileExists(atPath: engine.appending(path: "packages/engine/src/bin.ts").path) else { return nil }
+        return (node, engine)
     }
 
     private static func findRepo(env: [String: String], file: String = #filePath) throws -> URL {

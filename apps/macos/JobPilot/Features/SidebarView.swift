@@ -9,6 +9,8 @@ struct SidebarView: View {
             Section("Jobs") {
                 row("Jobs", symbol: "briefcase", count: store.listings.count, attention: false)
                     .tag(SidebarSection.jobs)
+                Label("Quick Resume", systemImage: "wand.and.stars")
+                    .tag(SidebarSection.quickResume)
             }
             Section("Applications") {
                 ForEach(ApplicationFilter.allCases) { filter in
