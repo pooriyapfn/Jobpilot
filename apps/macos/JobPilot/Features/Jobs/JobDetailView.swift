@@ -80,6 +80,7 @@ struct JobDetailView: View {
                         ApplicationStateBadge(state: job.applicationState)
                         if job.resumeReady { StatusChip(text: "Resume ready", symbol: "doc.text", tint: .blue, prominent: false) }
                         if let match = job.matchLabel { StatusChip(text: match, symbol: "scope", tint: job.matchFit == "SKIP" ? .secondary : .teal, prominent: false) }
+                        SourceBadge(listing: job)
                     }
                     .padding(.top, 2)
                     HStack(spacing: 14) {

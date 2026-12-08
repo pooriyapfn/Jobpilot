@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "fs/promises";
 import { searchQueries } from "./config.ts";
 import { deduplicate, isBlocked } from "./filters.ts";
 import { braveFreshness, runAllSearches, searchWindowDays } from "./search.ts";
+import { runTregSearches } from "./treg-search.ts";
 import { setSourceMaxAgeDays } from "./sources/boards.ts";
 import { resolvedNote, resolveListings, WELLFOUND_QUERIES, wellfoundListings } from "./sources/aggregators.ts";
 import { harvestBoards } from "./sources/company-boards.ts";
@@ -37,7 +38,7 @@ async function main() {
     queries: {},
   };
 
-  // --only=brave,wellfound,watchlist,funding,yc,hn,google,sites,remoteok,himalayas,known  (default: everything)
+  // --only=brave,treg,wellfound,watchlist,funding,yc,treg-jobs,hn,google,sites,remoteok,himalayas,known  (default: everything)
   const onlyArg = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
   const only = onlyArg ? new Set(onlyArg.split(",")) : null;
   const useBrave = !only || only.has("brave");
@@ -51,7 +52,25 @@ async function main() {
   const freshness = braveFreshness(braveDays);
   console.log(chalk.dim(`  Window: Brave ${braveDays}d (${freshness}), job boards ${Math.max(2, boardDays)}d\n`));
 
-  const queryResults = useBrave ? await runAllSearches(searchQueries(), onRequest, freshness) : [];
+  // Brave and treg run in parallel; a failure in one never stops the other.
+  const useTreg = !only || only.has("treg");
+  const [braveSettled, tregSettled] = await Promise.allSettled([
+    useBrave ? runAllSearches(searchQueries(), onRequest, freshness) : Promise.resolve([]),
+    useTreg ? runTregSearches(searchQueries()) : Promise.resolve(null),
+  ]);
+  if (braveSettled.status === "rejected") throw braveSettled.reason;
+  const queryResults = braveSettled.value;
+  if (tregSettled.status === "rejected") {
+    console.log(chalk.red(`  source:treg failed: ${(tregSettled.reason as Error).message}`));
+  } else if (tregSettled.value) {
+    const t = tregSettled.value;
+    totalRequests += t.requests;
+    queryResults.push(...t.queries);
+    console.log(
+      chalk.dim(`  source:treg: ${t.requests} requests, $${t.costUsd.toFixed(4)}, ${t.blocked} blacklisted dropped`)
+    );
+    for (const e of t.errors.slice(0, 5)) console.log(chalk.yellow(`  source:treg ${e}`));
+  }
   // Every ATS board Brave surfaced joins the known-company registry; the "known" source polls it in full
   const harvested = await harvestBoards(queryResults.flatMap((q) => q.results.map((r) => r.url)), "brave");
   if (harvested) console.log(chalk.dim(`  ${harvested} new company boards from search results`));
@@ -68,7 +87,7 @@ async function main() {
   }
 
   // Non-Brave sources: board APIs for YC / freshly-funded / watchlist / known companies, HN, Google Jobs, watched sites
-  const sourceResults = await runSources(sources as SourceName[]);
+  const sourceResults = await runSources(sources as SourceName[], Math.max(2, boardDays));
   for (const r of sourceResults) {
     const label = `source:${r.source}`;
     if (r.error) {

@@ -248,6 +248,39 @@ final class AppStore {
     /// Reads the posting again and updates eligibility. Also what "Analyze job" does for a job nobody has checked.
     func assessJob(_ id: String) async { await act { try await $0.assessListing(id) } }
 
+    /// Not-eligible jobs "Delete not eligible" may remove: nothing applied to, no prepared application (a "not a fit" record doesn't count), nothing running.
+    func removableNotEligible() -> [String] { removable(listings.filter { $0.eligibility == .notEligible }) }
+
+    /// Jobs flagged "Not a fit" that a bulk delete may remove (same safety rules as `removable`).
+    func removableNotAFit() -> [String] { removable(listings.filter { $0.matchFit == "SKIP" }) }
+
+    /// The jobs among `jobs` a bulk delete may remove: nothing applied to, no prepared application (a "not a fit" record doesn't count), nothing running.
+    func removable(_ jobs: [JobListing]) -> [String] {
+        jobs.filter { $0.applicationState == .notApplied && (applicationsByID[$0.id] == nil || applicationsByID[$0.id]?.status == .skipFit) && !$0.isBusy }.map(\.id)
+    }
+
+    /// Marks many jobs as opened (clears their unread dots).
+    func markRead(_ ids: [String]) {
+        let before = readJobIDs.count
+        readJobIDs.formUnion(ids)
+        guard readJobIDs.count != before else { return }
+        UserDefaults.standard.set(Array(readJobIDs), forKey: "readJobIDs")
+        flash("Marked \(readJobIDs.count - before) as read")
+    }
+
+    func unreadCount(in jobs: [JobListing]) -> Int { jobs.filter { isUnread($0.id) }.count }
+
+    /// Removes many jobs from the list (the links are remembered, so a search won't bring them back).
+    func removeJobs(_ ids: [String]) async {
+        var removed = 0
+        for id in ids where await act({ try await $0.removeListing(id, scope: .listing) }) {
+            removed += 1
+            drafts[id] = nil; noteDrafts[id] = nil; details[id] = nil; listingDetails[id] = nil
+            if selection == id { selection = nil }
+        }
+        flash("Removed \(removed) job\(removed == 1 ? "" : "s") from Jobs")
+    }
+
     /// Jobs a bulk reassess may touch: not applied to, and not decided by you.
     func bulkAssessable(_ jobs: [JobListing]) -> [String] {
         jobs.filter { $0.eligibilitySource != .you && $0.applicationState != .submitted }.map(\.id)

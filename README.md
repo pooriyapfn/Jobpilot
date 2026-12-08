@@ -142,3 +142,19 @@ JobPilot automates repetitive steps; you remain responsible for what you submit.
 ## License
 
 [MIT](LICENSE)
+
+## Move to another Mac
+
+Everything personal lives in `$JOBPILOT_HOME`. Pack it into one passphrase-encrypted file (AES-256-GCM, scrypt key):
+
+```bash
+npm run vault:export -- ~/Desktop/jobpilot.jobpilot   # prompts for a passphrase
+```
+
+On the new Mac, install JobPilot, then:
+
+```bash
+npm run vault:import -- ~/Desktop/jobpilot.jobpilot   # add --force to back up and replace existing data
+```
+
+The vault holds your resume, profile, answers, databases and API keys. Keep it off public storage.

@@ -193,6 +193,26 @@ describe("jobs repository (listings)", () => {
     assert.equal((await list()).find((l) => l.id === b.id)!.userNote, undefined); // blank clears
     assert.equal((await post(`/api/listings/${b.id}/note`, { note: "x".repeat(10_001) })).status, 413);
   });
+  it("after a search, not-eligible jobs are removed and stay gone, unless you marked them, applied, or have an application", async () => {
+    const { db } = await import("../src/db.ts");
+    const { jobId } = await import("../src/tools/job-search/jobs.ts");
+    const stamp = new Date().toISOString();
+    const add = (url: string, source: string, extra = "NULL") => {
+      const id = jobId(url);
+      db.prepare(`INSERT INTO listings (id, url, title, company, added_at, updated_at, eligibility, eligibility_source, applied_at)
+                  VALUES (?, ?, ?, 'Co', ?, ?, 'not-eligible', ?, ${extra})`).run(id, url, `Purge ${source}${extra}`, stamp, stamp, source);
+      return id;
+    };
+    const checked = add("https://x.test/purge-check", "check");
+    const mine = add("https://x.test/purge-you", "you");
+    const applied = add("https://x.test/purge-applied", "check", `'${stamp}'`);
+    writeFileSync(join(dir, "eligible-jobs.json"), JSON.stringify([feed("Engineer B", "https://x.test/b")]) + "  "); // a new search run
+    const ids = (await list()).map((l) => l.id);
+    assert.ok(!ids.includes(checked));
+    assert.ok(ids.includes(mine) && ids.includes(applied));
+    writeFileSync(join(dir, "eligible-jobs.json"), JSON.stringify([feed("Engineer B", "https://x.test/b"), feed("Back", "https://x.test/purge-check")]));
+    assert.ok(!(await list()).some((l) => l.id === checked)); // the remembered link isn't re-added
+  });
   it("reports a resume as ready only when the file exists, and match separately from eligibility", async () => {
     const resume = join(home, "data/resumes/r1.docx");
     mkdirSync(join(home, "data/resumes"), { recursive: true });
@@ -412,5 +432,21 @@ describe("dev mode (no token)", () => {
     } finally {
       await dev.close();
     }
+  });
+});
+
+describe("vault", () => {
+  const file = join(tmpdir(), `jobpilot-vault-${process.pid}.jobpilot`);
+  it("exports, and import refuses a wrong passphrase, a short one, a relative path and a missing token", async () => {
+    mkdirSync(join(home, "knowledge"), { recursive: true });
+    writeFileSync(join(home, "knowledge", "profile.md"), "me");
+    const exp = await post("/api/vault/export", { path: file, passphrase: "long enough pass" });
+    assert.equal(exp.status, 200);
+    const r = (await exp.json()) as { files: number; bytes: number };
+    assert.ok(r.files >= 1 && r.bytes > 0);
+    assert.equal((await post("/api/vault/import", { path: file, passphrase: "wrong passphrase!" })).status, 400);
+    assert.equal((await post("/api/vault/import", { path: file, passphrase: "short" })).status, 400);
+    assert.equal((await post("/api/vault/export", { path: "relative.jobpilot", passphrase: "long enough pass" })).status, 400);
+    assert.equal((await call("/api/vault/export", { method: "POST", token: null, body: "{}" })).status, 401);
   });
 });

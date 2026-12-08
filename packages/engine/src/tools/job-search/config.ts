@@ -62,7 +62,6 @@ export const EXCLUDED_DOMAINS: string[] = [
   "linkedin.com",
   "indeed.com",
   "glassdoor.com",
-  "wellfound.com",
   "ziprecruiter.com",
   "remoteok.com",
   "weworkremotely.com",
@@ -70,6 +69,8 @@ export const EXCLUDED_DOMAINS: string[] = [
   "jobgether.com",
   "jooble.org",
   "himalayas.app",
+  "himalayas.com",
+  "micro1.ai",
   "usaremotejobs.app",
   "remotejobleads.com",
   "remoteitjobs.app",
@@ -88,6 +89,7 @@ export const EXCLUDED_DOMAINS: string[] = [
   "remotejobs.dedyn.io",
   "irelandjobs.app",
   "remote.com",
+  "remotojob.com",
 ];
 
 // Jobs stating a lower salary are rejected. Override with MIN_MONTHLY_SALARY_USD in .env.local (0 = off).
@@ -96,6 +98,8 @@ export const MIN_MONTHLY_SALARY_USD = Number(process.env.MIN_MONTHLY_SALARY_USD 
 // ATS company slugs to block (e.g. jobs.lever.co/jobgether/*)
 export const EXCLUDED_ATS_COMPANIES: string[] = [
   "jobgether",
+  "micro1",
+  "himalayas",
 ];
 
 export const ATS_DOMAINS: string[] = [

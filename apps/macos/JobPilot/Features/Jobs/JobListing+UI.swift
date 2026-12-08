@@ -38,6 +38,13 @@ extension JobListing {
 
     var isBusy: Bool { activity != nil }
 
+    var foundByTreg: Bool { sources?.contains { $0.hasPrefix("treg") } ?? false }
+    /// "treg search + Brave"; nil when the job predates source tracking.
+    var sourceText: String? {
+        guard let sources, !sources.isEmpty else { return nil }
+        return sources.map(JobSource.label).joined(separator: " + ")
+    }
+
     /// "2 days ago", "today".
     var addedAgo: String? {
         guard let d = addedDate else { return nil }
@@ -197,6 +204,43 @@ struct ApplicationStateBadge: View {
         StatusChip(text: state.label, symbol: state.symbol, tint: state.tint, prominent: state != .notApplied)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Application: \(state.label)")
+    }
+}
+
+enum JobSource {
+    /// Engine source tags → names. Unknown tags show as sent.
+    static func label(_ tag: String) -> String {
+        switch tag {
+        case "treg-search": "treg search"
+        case "treg-jobs": "treg jobs"
+        case "brave": "Brave"
+        case "hn": "HN hiring"
+        case "yc": "YC"
+        case "funding": "Funding news"
+        case "watchlist": "VC watchlist"
+        case "google": "Google Jobs"
+        case "sites": "Watched sites"
+        case "remoteok": "RemoteOK"
+        case "himalayas": "Himalayas"
+        case "known": "Known boards"
+        case "wellfound": "Wellfound"
+        default: tag
+        }
+    }
+}
+
+/// Where the search found the job. treg sources are tinted so they stand out from the rest.
+struct SourceBadge: View {
+    let listing: JobListing
+
+    var body: some View {
+        if let text = listing.sourceText {
+            StatusChip(text: text, symbol: listing.foundByTreg ? "antenna.radiowaves.left.and.right" : "magnifyingglass",
+                       tint: listing.foundByTreg ? .pink : .secondary, prominent: false)
+                .help("Found by: \(text)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Found by \(text)")
+        }
     }
 }
 

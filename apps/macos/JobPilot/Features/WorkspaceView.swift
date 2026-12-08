@@ -5,6 +5,9 @@ struct WorkspaceView: View {
     @Environment(AppStore.self) private var store
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var confirmBulk = false
+    @State private var confirmDeleteNotEligible = false
+    @State private var confirmDeleteNotAFit = false
+    @State private var confirmDeleteShown = false
 
     var body: some View {
         @Bindable var store = store
@@ -61,6 +64,18 @@ struct WorkspaceView: View {
                         let count = store.bulkAssessable(store.visibleListings).count
                         Button("Reassess eligibility of \(count) shown job\(count == 1 ? "" : "s")…", systemImage: "arrow.clockwise") { confirmBulk = true }
                             .disabled(count == 0 || store.bulk != nil)
+                        let removable = store.removableNotEligible().count
+                        Button("Delete \(removable) not eligible job\(removable == 1 ? "" : "s")…", systemImage: "trash") { confirmDeleteNotEligible = true }
+                            .disabled(removable == 0 || store.bulk != nil)
+                        let notAFit = store.removableNotAFit().count
+                        Button("Delete \(notAFit) not a fit job\(notAFit == 1 ? "" : "s")…", systemImage: "hand.thumbsdown") { confirmDeleteNotAFit = true }
+                            .disabled(notAFit == 0 || store.bulk != nil)
+                        let shown = store.removable(store.visibleListings).count
+                        Button("Delete \(shown) shown job\(shown == 1 ? "" : "s")…", systemImage: "trash.slash") { confirmDeleteShown = true }
+                            .disabled(shown == 0 || store.bulk != nil)
+                        let unread = store.unreadCount(in: store.visibleListings)
+                        Button("Mark \(unread) shown as read", systemImage: "envelope.open") { store.markRead(store.visibleListings.map(\.id)) }
+                            .disabled(unread == 0)
                     }
                     Button("Start Chrome", systemImage: "globe") { Task { await store.startChrome() } }
                         .disabled(store.info?.chromeReachable == true || store.startingChrome)
@@ -103,6 +118,24 @@ struct WorkspaceView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Reads each posting again and updates its eligibility, three at a time. Jobs you marked yourself and jobs you applied to are left alone. Use the filters or search first to pick which jobs.")
+        }
+        .confirmationDialog("Delete \(store.removableNotEligible().count) not eligible jobs?", isPresented: $confirmDeleteNotEligible, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await store.removeJobs(store.removableNotEligible()) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Takes them off your Jobs list. Jobs you applied to or have a prepared application for are kept. Their links are remembered, and after every job search any job found not eligible is removed the same way.")
+        }
+        .confirmationDialog("Delete \(store.removableNotAFit().count) not a fit jobs?", isPresented: $confirmDeleteNotAFit, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await store.removeJobs(store.removableNotAFit()) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Takes every job flagged “Not a fit” off your Jobs list. Jobs you applied to or have a prepared application for are kept. Their links are remembered, so a search won't bring them back.")
+        }
+        .confirmationDialog("Delete \(store.removable(store.visibleListings).count) shown jobs?", isPresented: $confirmDeleteShown, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await store.removeJobs(store.removable(store.visibleListings)) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Takes the jobs currently shown (after filters and search) off your Jobs list. Jobs you applied to or have a prepared application for are kept. Their links are remembered, so a search won't bring them back.")
         }
         .sheet(item: $store.sheet) { sheet in
             switch sheet {

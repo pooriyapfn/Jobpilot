@@ -2,7 +2,9 @@
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { config } from "../../config.ts";
-import { fitLines } from "./fitAssessment.ts";
+import { assessFit, fitLines } from "./fitAssessment.ts";
+import { analyzeJD } from "./JDAnalysis.ts";
+import { callLLMJson } from "./LLM.ts";
 import { runResumeTailor, SkipError } from "./runner.ts";
 import { markdownToDocx, stripCodeFence } from "./docxExport.ts";
 
@@ -42,4 +44,12 @@ export const tailorResume = async (id: string, title: string, company: string, j
     if (e instanceof SkipError) return { skip: true, reasons: fitLines(e.fit) };
     throw e;
   }
+};
+
+/** Fit only: no resume is written. Cheap enough to run on every eligible job so the list can show how well it matches. */
+export const scoreJobFit = async (title: string, company: string, jd: string): Promise<{ fit: string; lines: string[] }> => {
+  const [mainResume, rules] = await Promise.all([read("main_resume.md"), read("rules.md")]);
+  const analysis = await analyzeJD(`# ${title} at ${company}\n\n${jd}`, callLLMJson);
+  const fit = await assessFit(analysis, mainResume, rules);
+  return { fit: fit.classification, lines: fitLines(fit) };
 };

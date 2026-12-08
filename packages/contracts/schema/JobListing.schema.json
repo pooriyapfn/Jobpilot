@@ -46,6 +46,12 @@
     "snippet": {
       "type": "string"
     },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "location": {
       "type": "string"
     },

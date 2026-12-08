@@ -135,6 +135,14 @@ struct EngineClient: Sendable {
         )
     }
 
+    func vaultExport(path: String, passphrase: String) async throws -> VaultResult {
+        try await perform("POST", "/api/vault/export", body: JSONEncoder().encode(VaultRequest(path: path, passphrase: passphrase, force: nil)), timeout: 300)
+    }
+
+    func vaultImport(path: String, passphrase: String, force: Bool) async throws -> VaultResult {
+        try await perform("POST", "/api/vault/import", body: JSONEncoder().encode(VaultRequest(path: path, passphrase: passphrase, force: force)), timeout: 300)
+    }
+
     private struct Empty: Encodable {}
 
     private func send<T: Decodable>(_ method: String, _ path: String) async throws -> T {

@@ -1,17 +1,20 @@
 // On click: open the job in your Chrome, fill it, wait for YOU to submit, then learn from what you sent.
+import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { getApp, saveApp, setStatus } from "../db.ts";
+import { locationRestriction } from "../browser/locations.ts";
+import { isEligibleByYou, markNotEligible } from "../listings.ts";
 import { openApplyPage } from "../browser/apply-page.ts";
 import { fillForm, readValues } from "../browser/form.ts";
 import { userChrome } from "../browser/session.ts";
-import { waitForSubmit } from "../browser/submit.ts";
+import { hasChallenge, waitChallengeSolved, waitForSubmit } from "../browser/submit.ts";
 import type { Answers, Application, FormField } from "../types.ts";
 import { answerFields, needsAnswer } from "./answer.ts";
 import { remember } from "./memory.ts";
 
 // New fields (form changed / logged-in view / blocked at prepare) and required blanks get answered now.
 const completeAnswers = async (app: Application, fields: FormField[]): Promise<Answers> => {
-  const todo = needsAnswer(fields, app.answers);
+  const todo = needsAnswer(fields, app.answers, app.fields);
   if (!todo.length) return app.answers;
   const resume = app.resumePath ? await readFile(app.resumePath.replace(/\.docx$/, ".md"), "utf8").catch(() => "") : "";
   const fresh = await answerFields(todo, { title: app.title, company: app.company, jd: app.jd, resume, sourceUrl: app.url });
@@ -37,6 +40,24 @@ export const applyJob = async (id: string, step: (text: string) => void = () => 
   step("Opening the application form");
   const { frame, fields, access } = await openApplyPage(page, app.applyUrl);
   if (access === "closed") return setStatus(id, "closed", "Posting is gone");
+  // A full-page bot check: it never clears while our automation is attached, so hand the page to your normal Chrome.
+  if (access === "blocked" && !fields.length) {
+    await page.close().catch(() => {});
+    spawn("open", ["-a", "Google Chrome", app.applyUrl], { stdio: "ignore", detached: true }).unref();
+    return setStatus(id, "blocked", "Bot check blocks automation: opened in your regular Chrome, apply by hand");
+  }
+  const restriction = isEligibleByYou(id) ? undefined : locationRestriction(await page.locator("body").innerText().catch(() => ""));
+  if (restriction) {
+    markNotEligible(id, restriction);
+    await page.close();
+    return setStatus(id, "skipped", restriction);
+  }
+  const challenge = await hasChallenge(page);
+  if (challenge) {
+    step("Cloudflare check: solve it in Chrome (click the box / Troubleshoot), then I'll fill");
+    await page.bringToFront();
+    await waitChallengeSolved(page);
+  }
   step("Checking answers");
   const answers = await completeAnswers(app, fields);
   step(app.resumePath ? "Filling fields and uploading your resume" : "Filling fields");
@@ -44,7 +65,8 @@ export const applyJob = async (id: string, step: (text: string) => void = () => 
   saveApp({ ...app, fields, answers, status: "filling", note: pending.length ? `${pending.length} field(s) need you` : undefined });
 
   step("Waiting for you to review and submit in Chrome");
-  const { submitted, sent } = await waitForSubmit(page, frame, () => readValues(frame, fields));
+  const { submitted, sent } = await waitForSubmit(page, frame, () => readValues(frame, fields), challenge);
   if (submitted && sent) learn(fields, answers, sent);
-  setStatus(id, submitted ? "submitted" : "skipped", "");
+  // Closed without submitting: it goes back to the ready list (not "skipped"), so it doesn't vanish.
+  setStatus(id, submitted ? "submitted" : app.status === "blocked" ? "blocked" : "prepared", "");
 };

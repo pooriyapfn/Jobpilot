@@ -5,7 +5,8 @@ import type { Browser } from "playwright-core";
 import { hasApp, saveApp } from "../db.ts";
 import { hasForm, openApplyPage } from "../browser/apply-page.ts";
 import { launchHeadless } from "../browser/session.ts";
-import { jobsToPrepare } from "../listings.ts";
+import { locationRestriction } from "../browser/locations.ts";
+import { isEligibleByYou, jobsToPrepare, markNotEligible } from "../listings.ts";
 import type { ReadyJob } from "../tools/job-search/jobs.ts";
 import { tailorResume } from "../tools/tailor/tailor.ts";
 import type { Application } from "../types.ts";
@@ -46,6 +47,13 @@ export const prepareJob = async (
   const jd = job.description.length > 500 ? job.description : form.text;
   const base = emptyApp(job, jd);
   if (form.access === "closed") return { ...base, status: "closed", note: form.applyUrl };
+
+  // The company's own page lists where it hires; aggregators often just say "Worldwide". Stop before spending on a resume.
+  const restriction = isEligibleByYou(job.id) ? undefined : locationRestriction(form.text);
+  if (restriction) {
+    markNotEligible(job.id, restriction);
+    return { ...base, status: "skipped", note: restriction };
+  }
 
   step("Tailoring your resume");
   const tailored = await tailorResume(job.id, job.title, job.company, jd);

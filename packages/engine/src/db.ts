@@ -78,6 +78,14 @@ if (!(db.prepare("PRAGMA table_info(listings)").all() as { name: string }[]).som
   db.exec("ALTER TABLE listings ADD COLUMN apply_url TEXT");
 }
 
+// `sources` is a JSON array of search-source tags that found the job ("brave", "treg-search", "yc", ...).
+// The fit check's verdict on the posting, scored without writing a resume. An application's own fit wins when it has one.
+for (const col of ["match_fit", "match_notes", "sources"]) {
+  if (!(db.prepare("PRAGMA table_info(listings)").all() as { name: string }[]).some((c) => c.name === col)) {
+    db.exec(`ALTER TABLE listings ADD COLUMN ${col} TEXT`);
+  }
+}
+
 const now = () => new Date().toISOString();
 
 export const saveApp = (app: Application): void => {
